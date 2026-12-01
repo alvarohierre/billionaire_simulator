@@ -5,20 +5,35 @@ import {newGame} from '../src/game.js';
 const root = {
   innerHTML:'',
   addEventListener(type, handler) {
-    assert.equal(type,'click');
-    this.click=handler;
+    this[type]=handler;
   },
   querySelector() { return null; }
 };
-let saved;
+const settings = {
+  attrs:new Map(),
+  addEventListener(type, handler) { this[type]=handler; },
+  setAttribute(name,value) { this.attrs.set(name,value); },
+  removeAttribute(name) { this.attrs.delete(name); }
+};
+const dataset = {};
+const gameKey = 'deckvoria.billionaire.save';
+const settingsKey = 'deckvoria.billionaire.settings';
+const storage = new Map();
 let confirmReset=false;
 let amount='500';
 Object.defineProperties(globalThis,{
-  document:{value:{querySelector:selector=>selector==='#app'?root:{value:amount}}},
-  localStorage:{value:{getItem:()=>saved,setItem:(_,value)=>{saved=value;}}},
+  document:{value:{
+    documentElement:{dataset},
+    querySelector(selector) {
+      if (selector==='#app') return root;
+      if (selector==='#game-settings') return settings;
+      return {value:amount};
+    }
+  }},
+  localStorage:{value:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)}},
   window:{value:{confirm:()=>confirmReset}}
 });
-const state=()=>JSON.parse(saved);
+const state=()=>JSON.parse(storage.get(gameKey));
 function click(dataset, disabled=false) {
   root.click({target:{closest:()=>({dataset, disabled})}});
 }
@@ -32,7 +47,7 @@ function press(label, index=0, expectedDisabled=false) {
 const page=name=>click({page:name});
 
 test('la interfaz recorre los diez menús y guarda el progreso',async()=>{
-  saved=JSON.stringify(newGame(()=>0.1));
+  storage.set(gameKey,JSON.stringify(newGame(()=>0.1)));
   await import('../src/app.js');
   const menuNames=['Vida','Estudios','Clase','Familia','Social','Ocio','Trabajo','Dinero','Negocios','Propiedades'];
   for (const name of menuNames) {
@@ -67,7 +82,7 @@ test('los controles de la vida adulta actualizan la partida',async()=>{
   game.age=23;
   game.cash=100000;
   game.pending=['reembolso'];
-  saved=JSON.stringify(game);
+  storage.set(gameKey,JSON.stringify(game));
   await import('../src/app.js?adult');
   press('Cumplir un año',0,true);
   press('Reclamar el reembolso');
@@ -89,4 +104,31 @@ test('los controles de la vida adulta actualizan la partida',async()=>{
   press('Invertir');
   assert.equal(state().company.employees.length,1);
   assert.equal(state().company.investment,1);
+});
+
+test('Ajustes aplica y restaura preferencias independientemente del progreso',async()=>{
+  storage.delete(settingsKey);
+  const original=state();
+  await import('../src/app.js?settings');
+  assert.equal(dataset.theme,'light');
+  settings.click();
+  assert.equal(settings.attrs.get('aria-current'),'page');
+  assert.match(root.innerHTML,/aria-label="Ajustes"/);
+  assert.match(root.innerHTML,/<option value="light" selected>Claro/);
+
+  root.change({target:{id:'setting-theme',value:'dark'}});
+  root.change({target:{id:'setting-text',value:'large'}});
+  root.change({target:{id:'setting-motion',checked:true}});
+  assert.deepEqual(dataset,{theme:'dark',textSize:'large',reduceMotion:'true'});
+  assert.deepEqual(state(),original);
+
+  await import('../src/app.js?reload');
+  settings.click();
+  assert.match(root.innerHTML,/<option value="dark" selected>Oscuro/);
+  assert.match(root.innerHTML,/<option value="large" selected>Grande/);
+  assert.match(root.innerHTML,/id="setting-motion" checked/);
+  root.change({target:{id:'setting-theme',value:'light'}});
+  assert.equal(dataset.theme,'light');
+  page('Vida');
+  assert.equal(settings.attrs.has('aria-current'),false);
 });
