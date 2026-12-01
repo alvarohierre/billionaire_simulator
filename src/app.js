@@ -2,6 +2,8 @@ import * as life from './game.js';
 import { events } from './events.js';
 
 const root = document.querySelector('#app');
+const settingsButton = document.querySelector('#game-settings');
+const settingsKey = 'deckvoria.billionaire.settings';
 const key = 'deckvoria.billionaire.save';
 const navItems = {Vida:'◉',Estudios:'▤',Clase:'□',Familia:'⌂',Social:'◇',Ocio:'✦',Trabajo:'▣',Dinero:'€',Negocios:'▦',Propiedades:'▥'};
 const money = new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0});
@@ -12,6 +14,22 @@ let page='Vida';
 let notice='';
 let storageFailure=false;
 const handlers = [];
+const preferences = {theme:'light', textSize:'normal', reduceMotion:false};
+try {
+  const saved = JSON.parse(localStorage.getItem(settingsKey));
+  if (saved?.theme === 'dark') preferences.theme = 'dark';
+  if (saved?.textSize === 'large') preferences.textSize = 'large';
+  if (saved?.reduceMotion === true) preferences.reduceMotion = true;
+} catch {
+  // Default preferences also work when browser storage is unavailable.
+}
+function applyPreferences() {
+  const { dataset } = document.documentElement;
+  dataset.theme = preferences.theme;
+  dataset.textSize = preferences.textSize;
+  dataset.reduceMotion = String(preferences.reduceMotion);
+}
+applyPreferences();
 try {
   const saved = localStorage.getItem(key);
   game = saved ? life.migrate(JSON.parse(saved)) : life.newGame();
@@ -58,6 +76,26 @@ function timeline() {
   return '<ol class="timeline">'+game.timeline.map(({age,text})=>`<li><span>${age} años</span><p>${escape(text)}</p></li>`).join('')+'</ol>';
 }
 const views = {
+  Ajustes: () => card('Apariencia', `<div class="settings">
+    <div class="setting-row">
+      <label for="setting-theme">Tema</label>
+      <select id="setting-theme">
+        <option value="light" ${preferences.theme==='light'?'selected':''}>Claro</option>
+        <option value="dark" ${preferences.theme==='dark'?'selected':''}>Oscuro</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <label for="setting-text">Tamaño del texto</label>
+      <select id="setting-text">
+        <option value="normal" ${preferences.textSize==='normal'?'selected':''}>Normal</option>
+        <option value="large" ${preferences.textSize==='large'?'selected':''}>Grande</option>
+      </select>
+    </div>
+    <label class="setting-row" for="setting-motion">
+      Reducir animaciones
+      <input type="checkbox" id="setting-motion" ${preferences.reduceMotion?'checked':''}>
+    </label>
+  </div>`),
   Vida: () => `<div class="section-title"><h2>Tu historia</h2><span>${game.years} ${game.years===1?'año jugado':'años jugados'}</span></div>`+timeline(),
   Estudios: () => card(life.schoolLabel(game),text(game.qualifications.join(' · ')||'Aún no tienes titulaciones.')+
      text('Cada año puedes estudiar dos veces. Para aprobar ESO, Bachillerato y Grado necesitas 25, 42 y 55 de conocimiento, respectivamente.'),
@@ -119,6 +157,9 @@ function currentEvent() {
 }
 function render() {
   handlers.length=0;
+  const inSettings=page==='Ajustes';
+  if (inSettings) settingsButton.setAttribute('aria-current','page');
+  else settingsButton.removeAttribute('aria-current');
   const tabs=Object.entries(navItems).map(([item,icon])=>`<button type="button" data-page="${item}" ${page===item?'aria-current="page"':''}><span aria-hidden="true">${icon}</span>${item}</button>`).join('');
   const totals=[['Edad',game.age+' años'],['Efectivo',fmt(game.cash)],['Patrimonio',fmt(life.wealth(game))]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('');
   const meters=Object.entries(life.stats).map(([id,label])=>`<div class="stat"><label class="meter-label" for="stat-${id}">${label}<strong>${game[id]}%</strong></label><progress id="stat-${id}" value="${game[id]}" max="100"></progress></div>`).join('');
@@ -133,10 +174,10 @@ function render() {
       <div class="panel"><h2>Estado</h2><div class="stats">${meters}</div></div>
       <nav class="panel navigation" aria-label="Menús del juego">${tabs}</nav>
     </aside>
-    <section class="main-panel" aria-label="${page}">
-      <div class="toolbar"><h2>${page}</h2>${game.dead?'':button('Cumplir un año',()=>life.advance(game),{primary:true,disabled:game.pending.length>0})}</div>
+    <section class="main-panel" id="game-panel" aria-label="${page}">
+      <div class="toolbar"><h2 tabindex="-1">${page}</h2>${game.dead||inSettings?'':button('Cumplir un año',()=>life.advance(game),{primary:true,disabled:game.pending.length>0})}</div>
       <p class="notice" role="status">${escape(notice)}</p>
-      ${game.dead?card('Fin de la partida',text(`Tu historia terminó a los ${game.age} años con un patrimonio de ${fmt(life.wealth(game))}.`)):currentEvent()}
+      ${inSettings?'':game.dead?card('Fin de la partida',text(`Tu historia terminó a los ${game.age} años con un patrimonio de ${fmt(life.wealth(game))}.`)):currentEvent()}
       <div class="view">${views[page]()}</div>
     </section></div>
     <footer><span>${storageFailure?'Guardado no disponible':'Guardado automático'}</span>${button('Nueva partida',()=>{
@@ -148,14 +189,32 @@ function render() {
     })}</footer>
   </main>`;
 }
+function openPage(nextPage) {
+  page=nextPage;
+  notice='';
+  render();
+  const focusTarget=page==='Ajustes'?'.toolbar h2':'[aria-current="page"]';
+  root.querySelector(focusTarget)?.focus();
+}
+settingsButton.addEventListener('click',()=>openPage('Ajustes'));
+root.addEventListener('change',event=>{
+  const {id,value,checked}=event.target;
+  if (id==='setting-theme') preferences.theme=value==='dark'?'dark':'light';
+  else if (id==='setting-text') preferences.textSize=value==='large'?'large':'normal';
+  else if (id==='setting-motion') preferences.reduceMotion=checked;
+  else return;
+  applyPreferences();
+  try {
+    localStorage.setItem(settingsKey,JSON.stringify(preferences));
+  } catch {
+    root.querySelector('.notice').textContent='El navegador no pudo guardar los ajustes.';
+  }
+});
 root.addEventListener('click',event=>{
   const target=event.target.closest('button');
   if (!target || target.disabled) return;
   if (target.dataset.page) {
-    page=target.dataset.page;
-    notice='';
-    render();
-    root.querySelector('[aria-current="page"]')?.focus();
+    openPage(target.dataset.page);
     return;
   }
   const action=handlers[Number(target.dataset.action)];
